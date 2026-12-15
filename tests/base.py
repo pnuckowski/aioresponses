@@ -19,7 +19,7 @@ try:
 
 except ImportError:
     # fallback to asynctest
-    from asynctest import fail_on, skipIf
+    from asynctest import fail_on, skipIf  # noqa: F401
     from asynctest.case import TestCase as IsolatedAsyncioTestCase
 
 IS_GTE_PY38 = sys.version_info >= (3, 8)

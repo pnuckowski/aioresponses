@@ -154,6 +154,18 @@ class RequestMatch(object):
                     added_names.add(key)
         return result
 
+    @staticmethod
+    def _accepts_stream_writer(response_class: Type[ClientResponse]) -> bool:
+        """Tell whether `stream_writer` (aiohttp >= 3.14) should be passed."""
+        params = inspect.signature(response_class).parameters
+        if 'stream_writer' in params:
+            return True
+        # A subclass may forward **kwargs to ClientResponse.__init__
+        return (
+            any(p.kind is p.VAR_KEYWORD for p in params.values())
+            and 'stream_writer' in inspect.signature(ClientResponse).parameters
+        )
+
     def _build_response(self, url: 'Union[URL, str]',
                         method: str = hdrs.METH_GET,
                         request_headers: Optional[typedefs.LooseHeaders] = None,
@@ -182,7 +194,7 @@ class RequestMatch(object):
             headers=CIMultiDictProxy(self._prepare_request_headers(request_headers)),
             real_url=url
         )
-        if 'stream_writer' in inspect.signature(response_class).parameters:
+        if self._accepts_stream_writer(response_class):
             kwargs['stream_writer'] = Mock(output_size=0)
         kwargs['writer'] = None
         kwargs['continue100'] = None
@@ -516,13 +528,18 @@ class aioresponses(object):
                 # redirect: 303 always becomes GET, 301/302 downgrade only a
                 # POST to GET (other methods are preserved), and 307/308 keep
                 # the original method. See aiohttp.ClientSession._request.
-                if response.status == 303 and method.upper() != hdrs.METH_HEAD:
-                    method = 'get'
-                elif (
+                if (
+                    response.status == 303
+                    and method.upper() != hdrs.METH_HEAD
+                ) or (
                     response.status in (301, 302)
                     and method.upper() == hdrs.METH_POST
                 ):
                     method = 'get'
+                    # aiohttp drops the request body along with the method
+                    for body_arg in ('data', 'json'):
+                        if body_arg in kwargs:
+                            kwargs[body_arg] = None
                 continue
             else:
                 break
@@ -604,7 +621,7 @@ class aioresponses(object):
                             **kwargs: Any):
         """Return request call."""
         kwargs.setdefault('allow_redirects', allow_redirects)
-        if method == 'POST':
+        if method.upper() == hdrs.METH_POST:
             kwargs.setdefault('data', None)
 
         try:
