@@ -9,6 +9,9 @@ on:
 env:
   python-major-version: 3
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}-${{ github.actor }}
   cancel-in-progress: true
@@ -23,37 +26,35 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python-minor-version: [10, 11, 12, 13, 14]
-        aiohttp-version: [aiohttp38, aiohttp39, aiohttp310, aiohttp311, aiohttp312, aiohttp313]
+        aiohttp-version: [aiohttp38, aiohttp39, aiohttp310, aiohttp311, aiohttp312, aiohttp313, aiohttp314]
+        # Keep in sync with envlist in tox.ini. Combinations without
+        # aiohttp wheels on PyPI for the given Python are excluded.
         exclude:
-          # aiohttp 3.8 supports Python up to 3.10
-          - aiohttp-version: aiohttp38
-            python-minor-version: 11
+          # aiohttp 3.8 has wheels up to Python 3.11
           - aiohttp-version: aiohttp38
             python-minor-version: 12
           - aiohttp-version: aiohttp38
             python-minor-version: 13
           - aiohttp-version: aiohttp38
             python-minor-version: 14
-          # aiohttp 3.9 supports Python up to 3.12
+          # aiohttp 3.9 has wheels up to Python 3.12
           - aiohttp-version: aiohttp39
             python-minor-version: 13
           - aiohttp-version: aiohttp39
             python-minor-version: 14
-          # aiohttp 3.10-3.12 supports Python up to 3.13
+          # aiohttp 3.10-3.12 have wheels up to Python 3.13
           - aiohttp-version: aiohttp310
             python-minor-version: 14
           - aiohttp-version: aiohttp311
             python-minor-version: 14
           - aiohttp-version: aiohttp312
             python-minor-version: 14
-          # aiohttp 3.13 supports Python 3.10-3.14 (no excludes)
-          - aiohttp-version: aiohttp313
-            python-minor-version: 10
+          # aiohttp 3.13 and 3.14 have wheels for Python 3.10-3.14 (no excludes)
     runs-on: ${{ matrix.os }}
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v7
     - name: Set up Python ${{ env.python-major-version }}.${{ matrix.python-minor-version }}
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ env.python-major-version }}.${{ matrix.python-minor-version }}
     - name: Install Dependencies
@@ -63,6 +64,11 @@ jobs:
     - name: Run Tests
       run: |
         tox -e py${{ env.python-major-version }}${{ matrix.python-minor-version }}-${{ matrix.aiohttp-version }}
-    - uses: codecov/codecov-action@v2
+    - uses: codecov/codecov-action@v7
       with:
-        file: coverage.xml
+        files: coverage.xml
+        disable_search: true
+        # Coverage upload is best effort: it must not fail the build,
+        # e.g. when CODECOV_TOKEN is not set or not available to forks.
+        token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: false
