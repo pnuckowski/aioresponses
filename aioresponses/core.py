@@ -29,6 +29,7 @@ from aiohttp import (
     hdrs,
     http,
     RequestInfo,
+    TooManyRedirects,
     typedefs
 )
 from aiohttp.helpers import TimerNoop
@@ -519,6 +520,12 @@ class aioresponses(object):
                 if hdrs.LOCATION not in response.headers:
                     break
                 history.append(response)
+                # Same default limit as in aiohttp.ClientSession._request
+                max_redirects = kwargs.get('max_redirects', 10)
+                if max_redirects and len(history) >= max_redirects:
+                    raise TooManyRedirects(
+                        history[0].request_info, tuple(history)
+                    )
                 redirect_url = URL(response.headers[hdrs.LOCATION])
                 if redirect_url.is_absolute():
                     url = redirect_url

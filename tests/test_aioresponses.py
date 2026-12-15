@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from aiohttp import hdrs
 from aiohttp import http
 from aiohttp.client import ClientSession
+from aiohttp.client_exceptions import TooManyRedirects
 from aiohttp.client_reqrep import ClientResponse
 from ddt import ddt, data, unpack
 from multidict import CIMultiDict
@@ -906,6 +907,25 @@ class AIOResponseRedirectTest(AsyncTestCase):
         self.assertEqual(str(response.url), "https://httpbin.org")
         self.assertEqual(len(response.history), 1)
         self.assertEqual(str(response.history[0].url), self.url)
+
+    @unpack
+    @data(
+        ('get', {}, 10),
+        ('post', {}, 10),
+        ('post', {'max_redirects': 3}, 3),
+    )
+    @aioresponses()
+    async def test_redirect_loop(self, method, kwargs, expected_history, rsps):
+        rsps.add(
+            self.url,
+            method=method,
+            status=307,
+            headers={"Location": self.url},
+            repeat=True,
+        )
+        with self.assertRaises(TooManyRedirects) as cm:
+            await self.session.request(method, self.url, **kwargs)
+        self.assertEqual(len(cm.exception.history), expected_history)
 
     @aioresponses()
     async def test_post_redirect_followed(self, rsps):
