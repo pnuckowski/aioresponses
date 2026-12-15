@@ -29,6 +29,7 @@ from aiohttp import (
     hdrs,
     http,
     RequestInfo,
+    TooManyRedirects,
     typedefs
 )
 from aiohttp.helpers import TimerNoop
@@ -154,6 +155,18 @@ class RequestMatch(object):
                     added_names.add(key)
         return result
 
+    @staticmethod
+    def _accepts_stream_writer(response_class: Type[ClientResponse]) -> bool:
+        """Tell whether `stream_writer` (aiohttp >= 3.14) should be passed."""
+        params = inspect.signature(response_class).parameters
+        if 'stream_writer' in params:
+            return True
+        # A subclass may forward **kwargs to ClientResponse.__init__
+        return (
+            any(p.kind is p.VAR_KEYWORD for p in params.values())
+            and 'stream_writer' in inspect.signature(ClientResponse).parameters
+        )
+
     def _build_response(self, url: 'Union[URL, str]',
                         method: str = hdrs.METH_GET,
                         request_headers: Optional[typedefs.LooseHeaders] = None,
@@ -182,6 +195,8 @@ class RequestMatch(object):
             headers=CIMultiDictProxy(self._prepare_request_headers(request_headers)),
             real_url=url
         )
+        if self._accepts_stream_writer(response_class):
+            kwargs['stream_writer'] = Mock(output_size=0)
         kwargs['writer'] = None
         kwargs['continue100'] = None
         kwargs['timer'] = TimerNoop()
@@ -505,12 +520,33 @@ class aioresponses(object):
                 if hdrs.LOCATION not in response.headers:
                     break
                 history.append(response)
+                # Same default limit as in aiohttp.ClientSession._request
+                max_redirects = kwargs.get('max_redirects', 10)
+                if max_redirects and len(history) >= max_redirects:
+                    raise TooManyRedirects(
+                        history[0].request_info, tuple(history)
+                    )
                 redirect_url = URL(response.headers[hdrs.LOCATION])
                 if redirect_url.is_absolute():
                     url = redirect_url
                 else:
                     url = url.join(redirect_url)
-                method = 'get'
+                # Mirror aiohttp's behaviour when rewriting the method on a
+                # redirect: 303 always becomes GET, 301/302 downgrade only a
+                # POST to GET (other methods are preserved), and 307/308 keep
+                # the original method. See aiohttp.ClientSession._request.
+                if (
+                    response.status == 303
+                    and method.upper() != hdrs.METH_HEAD
+                ) or (
+                    response.status in (301, 302)
+                    and method.upper() == hdrs.METH_POST
+                ):
+                    method = 'get'
+                    # aiohttp drops the request body along with the method
+                    for body_arg in ('data', 'json'):
+                        if body_arg in kwargs:
+                            kwargs[body_arg] = None
                 continue
             else:
                 break
@@ -551,7 +587,7 @@ class aioresponses(object):
                     orig_self, method, url_origin, *args, **kwargs
                 ))
 
-        key = (method, url)
+        key = (method.upper(), url)
         self.requests.setdefault(key, [])
         request_call = self._build_request_call(method, *args, **kwargs)
         self.requests[key].append(request_call)
@@ -592,7 +628,7 @@ class aioresponses(object):
                             **kwargs: Any):
         """Return request call."""
         kwargs.setdefault('allow_redirects', allow_redirects)
-        if method == 'POST':
+        if method.upper() == hdrs.METH_POST:
             kwargs.setdefault('data', None)
 
         try:

@@ -41,19 +41,28 @@ Supported HTTP methods: **GET**, **POST**, **PUT**, **PATCH**, **DELETE** and **
 .. code:: python
 
     import aiohttp
-    import asyncio
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_request(mocked):
-        loop = asyncio.get_event_loop()
+    async def test_request(mocked):
         mocked.get('http://example.com', status=200, body='test')
-        session = aiohttp.ClientSession()
-        resp = loop.run_until_complete(session.get('http://example.com'))
+        async with aiohttp.ClientSession() as session:
+            resp = await session.get('http://example.com')
 
-        assert resp.status == 200
-        mocked.assert_called_once_with('http://example.com')
+            assert resp.status == 200
+            mocked.assert_called_once_with('http://example.com')
 
+The examples are coroutines, so they need a test runner that supports them, e.g.
+``unittest.IsolatedAsyncioTestCase`` or *pytest* with the *pytest-asyncio* plugin.
+
+.. note::
+
+    *pytest* treats every test argument without a default value as a fixture, so
+    the decorated functions shown here fail there with ``fixture 'mocked' not found``
+    (this does not affect ``unittest.TestCase`` methods).
+    With *pytest*, use the fixture shown at the end of this section or the context
+    manager. To keep the decorator, name the argument and give it a default value:
+    ``@aioresponses(param='mocked')`` with ``async def test_request(mocked=None)``.
 
 for convenience use *payload* argument to mock out json response. Example below.
 
@@ -61,67 +70,61 @@ for convenience use *payload* argument to mock out json response. Example below.
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
-    def test_ctx():
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
-        with aioresponses() as m:
-            m.get('http://test.example.com', payload=dict(foo='bar'))
+    async def test_ctx():
+        async with aiohttp.ClientSession() as session:
+            with aioresponses() as m:
+                m.get('http://test.example.com', payload=dict(foo='bar'))
 
-            resp = loop.run_until_complete(session.get('http://test.example.com'))
-            data = loop.run_until_complete(resp.json())
+                resp = await session.get('http://test.example.com')
+                data = await resp.json()
 
-            assert dict(foo='bar') == data
-            m.assert_called_once_with('http://test.example.com')
+                assert dict(foo='bar') == data
+                m.assert_called_once_with('http://test.example.com')
 
 **aioresponses allows to mock out any HTTP headers**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_http_headers(m):
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
+    async def test_http_headers(m):
         m.post(
             'http://example.com',
             payload=dict(),
             headers=dict(connection='keep-alive'),
         )
 
-        resp = loop.run_until_complete(session.post('http://example.com'))
+        async with aiohttp.ClientSession() as session:
+            resp = await session.post('http://example.com')
 
-        # note that we pass 'connection' but get 'Connection' (capitalized)
-        # under the neath `multidict` is used to work with HTTP headers
-        assert resp.headers['Connection'] == 'keep-alive'
-        m.assert_called_once_with('http://example.com', method='POST')
+            # note that we pass 'connection' but get 'Connection' (capitalized)
+            # under the neath `multidict` is used to work with HTTP headers
+            assert resp.headers['Connection'] == 'keep-alive'
+            m.assert_called_once_with('http://example.com', method='POST')
 
 **allows to register different responses for the same url**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_multiple_responses(m):
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
+    async def test_multiple_responses(m):
         m.get('http://example.com', status=500)
         m.get('http://example.com', status=200)
 
-        resp1 = loop.run_until_complete(session.get('http://example.com'))
-        resp2 = loop.run_until_complete(session.get('http://example.com'))
+        async with aiohttp.ClientSession() as session:
+            resp1 = await session.get('http://example.com')
+            resp2 = await session.get('http://example.com')
 
-        assert resp1.status == 500
-        assert resp2.status == 200
+            assert resp1.status == 500
+            assert resp2.status == 200
 
 
 **Repeat response for the same url**  
@@ -134,139 +137,135 @@ E.g. for cases where you want to test retrying mechanisms.
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_multiple_responses(m):
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
+    async def test_multiple_responses(m):
         m.get('http://example.com', status=500, repeat=2)
         m.get('http://example.com', status=200)  # will take effect after two preceding calls
 
-        resp1 = loop.run_until_complete(session.get('http://example.com'))
-        resp2 = loop.run_until_complete(session.get('http://example.com'))
-        resp3 = loop.run_until_complete(session.get('http://example.com'))
+        async with aiohttp.ClientSession() as session:
+            resp1 = await session.get('http://example.com')
+            resp2 = await session.get('http://example.com')
+            resp3 = await session.get('http://example.com')
 
-        assert resp1.status == 500
-        assert resp2.status == 500
-        assert resp3.status == 200
+            assert resp1.status == 500
+            assert resp2.status == 500
+            assert resp3.status == 200
 
 
 **match URLs with regular expressions**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     import re
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_regexp_example(m):
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
+    async def test_regexp_example(m):
         pattern = re.compile(r'^http://example\.com/api\?foo=.*$')
         m.get(pattern, status=200)
 
-        resp = loop.run_until_complete(session.get('http://example.com/api?foo=bar'))
+        async with aiohttp.ClientSession() as session:
+            resp = await session.get('http://example.com/api?foo=bar')
 
-        assert resp.status == 200
+            assert resp.status == 200
 
 **allows to make redirects responses**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_redirect_example(m):
-        loop = asyncio.get_event_loop()
-        session = aiohttp.ClientSession()
+    async def test_redirect_example(m):
+        async with aiohttp.ClientSession() as session:
 
-        # absolute urls are supported
-        m.get(
-            'http://example.com/',
-            headers={'Location': 'http://another.com/'},
-            status=307
-        )
+            # absolute urls are supported
+            m.get(
+                'http://example.com/',
+                headers={'Location': 'http://another.com/'},
+                status=307
+            )
+            m.get('http://another.com/')
 
-        resp = loop.run_until_complete(
-            session.get('http://example.com/', allow_redirects=True)
-        )
-        assert resp.url == 'http://another.com/'
+            resp = await session.get('http://example.com/', allow_redirects=True)
+            assert str(resp.url) == 'http://another.com/'
 
-        # and also relative
-        m.get(
-            'http://example.com/',
-            headers={'Location': '/test'},
-            status=307
-        )
-        resp = loop.run_until_complete(
-            session.get('http://example.com/', allow_redirects=True)
-        )
-        assert resp.url == 'http://example.com/test'
+            # and also relative
+            m.get(
+                'http://example.com/',
+                headers={'Location': '/test'},
+                status=307
+            )
+            m.get('http://example.com/test')
+
+            resp = await session.get('http://example.com/', allow_redirects=True)
+            assert str(resp.url) == 'http://example.com/test'
+
+The redirect target has to be mocked as well, for the method used after the redirect.
+As in *aiohttp*, 307 and 308 keep the original method (a redirected POST needs
+``m.post(...)`` for the target), 301 and 302 change only POST to GET, and 303 changes
+the method to GET (except for HEAD).
 
 **allows to passthrough to a specified list of servers**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses(passthrough=['http://backend'])
-    def test_passthrough(m, test_client):
-        session = aiohttp.ClientSession()
-        # this will actually perform a request
-        resp = loop.run_until_complete(session.get('http://backend/api'))
+    async def test_passthrough(m):
+        async with aiohttp.ClientSession() as session:
+            # this will actually perform a request
+            resp = await session.get('http://backend/api')
 
 **also you can passthrough all requests except specified by mocking object**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import aioresponses
 
     @aioresponses(passthrough_unmatched=True)
-    def test_passthrough_unmatched(m, test_client):
+    async def test_passthrough_unmatched(m):
         url = 'https://httpbin.org/get'
         m.get(url, status=200)
-        session = aiohttp.ClientSession()
-        # this will actually perform a request
-        resp = loop.run_until_complete(session.get('http://backend/api'))
-        # this will not perform a request and resp2.status will return 200
-        resp2 = loop.run_until_complete(session.get(url))
+        async with aiohttp.ClientSession() as session:
+            # this will actually perform a request
+            resp = await session.get('http://backend/api')
+            # this will not perform a request and resp2.status will return 200
+            resp2 = await session.get(url)
 
 **aioresponses allows to throw an exception**
 
 .. code:: python
 
-    import asyncio
     from aiohttp import ClientSession
     from aiohttp.http_exceptions import HttpProcessingError
     from aioresponses import aioresponses
 
     @aioresponses()
-    def test_how_to_throw_an_exception(m, test_client):
-        loop = asyncio.get_event_loop()
-        session = ClientSession()
-        m.get('http://example.com/api', exception=HttpProcessingError('test'))
+    async def test_how_to_throw_an_exception(m):
+        m.get('http://example.com/api', exception=HttpProcessingError(message='test'))
 
-        # calling
-        # loop.run_until_complete(session.get('http://example.com/api'))
-        # will throw an exception.
+        async with ClientSession() as session:
+            try:
+                await session.get('http://example.com/api')
+            except HttpProcessingError as exc:
+                assert exc.message == 'test'
+            else:
+                raise AssertionError('exception was not raised')
 
 
 **aioresponses allows to use callbacks to provide dynamic responses**
 
 .. code:: python
 
-    import asyncio
     import aiohttp
     from aioresponses import CallbackResult, aioresponses
 
@@ -274,20 +273,20 @@ E.g. for cases where you want to test retrying mechanisms.
         return CallbackResult(status=418)
 
     @aioresponses()
-    def test_callback(m, test_client):
-        loop = asyncio.get_event_loop()
-        session = ClientSession()
+    async def test_callback(m):
         m.get('http://example.com', callback=callback)
 
-        resp = loop.run_until_complete(session.get('http://example.com'))
+        async with aiohttp.ClientSession() as session:
+            resp = await session.get('http://example.com')
 
-        assert resp.status == 418
+            assert resp.status == 418
 
 
 **aioresponses can be used in a pytest fixture**
 
 .. code:: python
 
+    import aiohttp
     import pytest
     from aioresponses import aioresponses
 
@@ -295,6 +294,14 @@ E.g. for cases where you want to test retrying mechanisms.
     def mock_aioresponse():
         with aioresponses() as m:
             yield m
+
+    async def test_with_fixture(mock_aioresponse):
+        mock_aioresponse.get('http://example.com', status=200)
+
+        async with aiohttp.ClientSession() as session:
+            resp = await session.get('http://example.com')
+
+            assert resp.status == 200
 
 
 Features

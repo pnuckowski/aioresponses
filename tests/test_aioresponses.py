@@ -4,11 +4,12 @@ import re
 from asyncio import CancelledError, TimeoutError
 from random import uniform
 from typing import Coroutine, Generator, Union
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aiohttp import hdrs
 from aiohttp import http
 from aiohttp.client import ClientSession
+from aiohttp.client_exceptions import TooManyRedirects
 from aiohttp.client_reqrep import ClientResponse
 from ddt import ddt, data, unpack
 from multidict import CIMultiDict
@@ -33,6 +34,7 @@ from .base import fail_on, skipIf, AsyncTestCase
 
 
 MINIMUM_AIOHTTP_VERSION = Version('3.4.0')
+
 
 @ddt
 class AIOResponsesTestCase(AsyncTestCase):
@@ -313,6 +315,33 @@ class AIOResponsesTestCase(AsyncTestCase):
         self.assertEqual(content, b'Test')
 
     @aioresponses()
+    async def test_streaming_large_body(self, m):
+        body = b'x' * (1024 * 1024)
+        m.get(self.url, body=body)
+        resp = await self.session.get(self.url)
+        content = await resp.content.read()
+        self.assertEqual(content, body)
+
+    @data(2 ** 16 + 1, 2 ** 17 + 1, 2 ** 20)
+    @aioresponses()
+    async def test_large_body_readers(self, size, m):
+        body = (b'x' * 99 + b'\n') * (size // 100) + b'x' * (size % 100)
+        m.get(self.url, body=body, repeat=True)
+
+        resp = await self.session.get(self.url)
+        self.assertEqual(await resp.read(), body)
+
+        resp = await self.session.get(self.url)
+        chunks = [chunk async for chunk in resp.content.iter_chunked(1000)]
+        self.assertEqual(b''.join(chunks), body)
+
+        resp = await self.session.get(self.url)
+        lines = []
+        while not resp.content.at_eof():
+            lines.append(await resp.content.readline())
+        self.assertEqual(b''.join(lines), body)
+
+    @aioresponses()
     async def test_streaming_up_to(self, m):
         m.get(self.url, body='Test')
         resp = await self.session.get(self.url)
@@ -551,7 +580,7 @@ class AIOResponsesTestCase(AsyncTestCase):
             )
             return ext_rep
 
-        with aioresponses(passthrough=[external_api]) as m:
+        with aioresponses(passthrough=[external_api]):
             params = {'foo': 'bar'}
             ext = await doit(params=params)
             self.assertEqual(ext.status, 200)
@@ -565,6 +594,37 @@ class AIOResponsesTestCase(AsyncTestCase):
         m.get(self.url, body='Test', response_class=CustomClientResponse)
         resp = await self.session.get(self.url)
         self.assertTrue(isinstance(resp, CustomClientResponse))
+
+    @aioresponses()
+    async def test_custom_response_class_forwarding_kwargs(self, m):
+        class CustomClientResponse(ClientResponse):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+
+        m.get(self.url, body='Test', response_class=CustomClientResponse)
+        resp = await self.session.get(self.url)
+        self.assertIsInstance(resp, CustomClientResponse)
+        self.assertEqual(await resp.text(), 'Test')
+
+    @aioresponses()
+    async def test_custom_response_class_explicit_signature(self, m):
+        # Does not know about `stream_writer`, so it must not receive it
+        class CustomClientResponse(ClientResponse):
+            def __init__(self, method, url, *, writer, continue100, timer,
+                         request_info, traces, loop, session):
+                kwargs = {}
+                if AIOHTTP_VERSION >= Version('3.14.0'):
+                    kwargs['stream_writer'] = Mock(output_size=0)
+                super().__init__(
+                    method, url, writer=writer, continue100=continue100,
+                    timer=timer, request_info=request_info, traces=traces,
+                    loop=loop, session=session, **kwargs
+                )
+
+        m.get(self.url, body='Test', response_class=CustomClientResponse)
+        resp = await self.session.get(self.url)
+        self.assertIsInstance(resp, CustomClientResponse)
+        self.assertEqual(await resp.text(), 'Test')
 
     @aioresponses()
     def test_exceptions_in_the_middle_of_responses(self, mocked):
@@ -709,6 +769,20 @@ class AIOResponsesTestCase(AsyncTestCase):
         m.assert_any_call(http_bin_url)
 
     @aioresponses()
+    async def test_assert_any_call_lowercase_method(self, m: aioresponses):
+        m.get(self.url)
+        await self.session.request('get', self.url)
+        m.assert_any_call(self.url)
+        m.assert_called_with(self.url)
+
+    @aioresponses()
+    async def test_assert_called_with_lowercase_post_without_data(self, m: aioresponses):
+        m.post(self.url)
+        await self.session.request('post', self.url)
+        m.assert_called_once_with(self.url, method='POST')
+        m.assert_called_once_with(self.url, method='post')
+
+    @aioresponses()
     async def test_assert_any_call_not_called(self, m: aioresponses):
         http_bin_url = "http://httpbin.org"
         m.get(self.url)
@@ -806,6 +880,7 @@ class AIOResponsesRaiseForStatusSessionTestCase(AsyncTestCase):
         self.assertEqual(str(cm.exception), "callable raise_for_status")
 
 
+@ddt
 class AIOResponseRedirectTest(AsyncTestCase):
 
     async def setup(self):
@@ -833,22 +908,121 @@ class AIOResponseRedirectTest(AsyncTestCase):
         self.assertEqual(len(response.history), 1)
         self.assertEqual(str(response.history[0].url), self.url)
 
+    @unpack
+    @data(
+        ('get', {}, 10),
+        ('post', {}, 10),
+        ('post', {'max_redirects': 3}, 3),
+    )
+    @aioresponses()
+    async def test_redirect_loop(self, method, kwargs, expected_history, rsps):
+        rsps.add(
+            self.url,
+            method=method,
+            status=307,
+            headers={"Location": self.url},
+            repeat=True,
+        )
+        with self.assertRaises(TooManyRedirects) as cm:
+            await self.session.request(method, self.url, **kwargs)
+        self.assertEqual(len(cm.exception.history), expected_history)
+
     @aioresponses()
     async def test_post_redirect_followed(self, rsps):
+        # A 307 redirect must preserve the original request method, so a POST
+        # stays a POST when the redirect is followed (matching aiohttp).
         rsps.post(
             self.url,
             status=307,
             headers={"Location": "https://httpbin.org"},
         )
-        rsps.get("https://httpbin.org")
+        rsps.post("https://httpbin.org")
         response = await self.session.post(
             self.url, allow_redirects=True
         )
         self.assertEqual(response.status, 200)
         self.assertEqual(str(response.url), "https://httpbin.org")
-        self.assertEqual(response.method, "get")
+        self.assertEqual(response.method, "post")
         self.assertEqual(len(response.history), 1)
         self.assertEqual(str(response.history[0].url), self.url)
+
+    @unpack
+    @data(
+        # status, request method, expected method after redirect
+        (307, "post", "post"),
+        (307, "put", "put"),
+        (307, "delete", "delete"),
+        (308, "post", "post"),
+        (308, "put", "put"),
+        (308, "delete", "delete"),
+        (303, "post", "get"),
+        (303, "put", "get"),
+        (301, "post", "get"),
+        (302, "post", "get"),
+        (301, "put", "put"),
+        (302, "put", "put"),
+        (301, "delete", "delete"),
+        (302, "delete", "delete"),
+    )
+    @aioresponses()
+    async def test_redirect_preserves_method(
+        self, status, request_method, expected_method, rsps
+    ):
+        target = "https://httpbin.org"
+        rsps.add(
+            self.url,
+            method=request_method,
+            status=status,
+            headers={"Location": target},
+        )
+        # Register the target only for the method we expect the redirect to
+        # be re-issued with; if the method is rewritten incorrectly the
+        # request will fail to match and raise ClientConnectionError.
+        rsps.add(target, method=expected_method)
+        response = await getattr(self.session, request_method)(
+            self.url, allow_redirects=True
+        )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(str(response.url), target)
+        self.assertEqual(response.method, expected_method)
+        self.assertEqual(len(response.history), 1)
+        self.assertEqual(str(response.history[0].url), self.url)
+
+    @unpack
+    @data(
+        # status, request method, target method, is the body kept
+        (301, "post", "get", False),
+        (302, "post", "get", False),
+        (303, "post", "get", False),
+        (303, "put", "get", False),
+        (302, "put", "put", True),
+        (307, "post", "post", True),
+        (308, "post", "post", True),
+    )
+    @aioresponses()
+    async def test_redirect_body_passed_to_callback(
+        self, status, request_method, target_method, body_kept, rsps
+    ):
+        target = "https://httpbin.org"
+        for body_arg in ("data", "json"):
+            body = {body_arg: {"foo": "bar"}}
+            received = []
+
+            def callback(url, **kwargs):
+                received.append(kwargs[body_arg])
+
+            rsps.add(
+                self.url,
+                method=request_method,
+                status=status,
+                headers={"Location": target},
+            )
+            rsps.add(target, method=target_method, callback=callback)
+            await self.session.request(request_method, self.url, **body)
+
+            self.assertEqual(received, [body[body_arg] if body_kept else None])
+            # The recorded request keeps the original arguments
+            rsps.assert_called_with(self.url, method=request_method, **body)
 
     @aioresponses()
     async def test_redirect_missing_mocked_match(self, rsps):

@@ -42,27 +42,23 @@ lint: ## check style with flake8
 	flake8 aioresponses tests
 
 test: ## run tests quickly with the default Python
-
-		python setup.py test
+	python -m pytest
 
 test-all: ## run tests on every Python version with tox
 	tox
 
 coverage: ## check code coverage quickly with the default Python
+	coverage run --source aioresponses -m pytest
+	coverage report -m
+	coverage html
 
-		coverage run --source aioresponses setup.py test
+release: dist ## package and upload a release (requires build and twine)
+	twine check dist/*
+	twine upload dist/*
 
-		coverage report -m
-		coverage html
-
-release: clean ## package and upload a release
-	python setup.py sdist upload
-	python setup.py bdist_wheel upload
-
-dist: clean ## builds source and wheel package
-	python setup.py sdist
-	python setup.py bdist_wheel
+dist: clean ## builds source and wheel package (requires build)
+	python -m build
 	ls -l dist
 
 install: clean ## install the package to the active Python's site-packages
-	python setup.py install
+	python -m pip install .
