@@ -477,8 +477,11 @@ class aioresponses(object):
     ) -> Optional['ClientResponse']:
         history = []
         while True:
+            # Redirects bypass _request_mock. Normalize only for literal URL matching.
+            normalized_url = normalize_url(url) if history else url
             for key, matcher in self._matches.items():
-                if matcher.match(method, url):
+                match_url = url if isinstance(matcher.url_or_pattern, Pattern) else normalized_url
+                if matcher.match(method, match_url):
                     response_or_exc = await matcher.build_response(
                         url, allow_redirects=allow_redirects, **kwargs
                     )
