@@ -35,6 +35,11 @@ def merge_params(
 def normalize_url(url: 'Union[URL, str]') -> 'URL':
     """Normalize url to make comparisons."""
     url = URL(url)
+    if url.port is not None and url.is_default_port():
+        # yarl keeps an explicit default port in equality checks even
+        # though it is omitted from the string form, so
+        # http://example.com:80/ would not match http://example.com/
+        url = url.with_port(None)
     return url.with_query(sorted(url.query.items()))
 
 

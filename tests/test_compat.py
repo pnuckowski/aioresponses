@@ -90,3 +90,22 @@ class CompatTestCase(TestCase):
         received_url = normalize_url(original_url)
         assert isinstance(received_url, URL)
         assert expected_url == str(received_url)
+
+
+class NormalizeDefaultPortTestCase(TestCase):
+    def test_explicit_default_port_matches_implicit(self):
+        self.assertEqual(
+            normalize_url("http://example.com:80/api"),
+            normalize_url("http://example.com/api"),
+        )
+        self.assertEqual(
+            normalize_url("https://example.com:443/api"),
+            normalize_url("https://example.com/api"),
+        )
+
+    def test_non_default_port_is_kept(self):
+        self.assertNotEqual(
+            normalize_url("http://example.com:8080/api"),
+            normalize_url("http://example.com/api"),
+        )
+        self.assertEqual(normalize_url("http://example.com:8080/api").port, 8080)
