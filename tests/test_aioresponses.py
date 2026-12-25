@@ -648,6 +648,72 @@ class AIOResponsesTestCase(AsyncTestCase):
         assert data == body
 
     @aioresponses()
+    async def test_callback_default_reason_and_raise_for_status(self, m):
+        self.assertEqual(CallbackResult(status=404).reason, http.RESPONSES[404][0])
+        self.assertEqual(CallbackResult(status=404, reason='').reason, '')
+        self.assertEqual(CallbackResult(status=999).reason, '')
+
+        m.get(self.url, callback=lambda url, **kwargs: CallbackResult(status=200))
+        response = await self.session.get(self.url)
+        self.assertEqual(response.reason, http.RESPONSES[200][0])
+
+        m.get(self.url, callback=lambda url, **kwargs: CallbackResult(status=404))
+        response = await self.session.get(self.url)
+        self.assertEqual(response.reason, http.RESPONSES[404][0])
+        with self.assertRaises(ClientResponseError) as cm:
+            response.raise_for_status()
+        self.assertEqual(cm.exception.status, 404)
+        self.assertEqual(cm.exception.message, http.RESPONSES[404][0])
+
+        async def async_error_callback(url, **kwargs):
+            return CallbackResult(status=500)
+
+        m.get(self.url, callback=async_error_callback)
+        with self.assertRaises(ClientResponseError) as cm:
+            await self.session.get(self.url, raise_for_status=True)
+        self.assertEqual(cm.exception.status, 500)
+        self.assertEqual(cm.exception.message, http.RESPONSES[500][0])
+
+        m.get(
+            self.url,
+            callback=lambda url, **kwargs: CallbackResult(
+                status=404, reason='Custom Not Found'
+            ),
+        )
+        with self.assertRaises(ClientResponseError) as cm:
+            await self.session.get(self.url, raise_for_status=True)
+        self.assertEqual(cm.exception.message, 'Custom Not Found')
+
+        m.get(
+            self.url,
+            callback=lambda url, **kwargs: CallbackResult(status=404, reason=''),
+        )
+        response = await self.session.get(self.url)
+        self.assertEqual(response.reason, '')
+        with self.assertRaises(ClientResponseError) as cm:
+            response.raise_for_status()
+        self.assertEqual(cm.exception.message, '')
+
+        m.get(self.url, callback=lambda url, **kwargs: CallbackResult(status=999))
+        response = await self.session.get(self.url)
+        self.assertEqual(response.reason, '')
+        with self.assertRaises(ClientResponseError) as cm:
+            response.raise_for_status()
+        self.assertEqual(cm.exception.status, 999)
+        self.assertEqual(cm.exception.message, '')
+
+        def mutated_reason_callback(url, **kwargs):
+            res = CallbackResult(status=404)
+            res.reason = None
+            return res
+
+        m.get(self.url, callback=mutated_reason_callback)
+        with self.assertRaises(ClientResponseError) as cm:
+            await self.session.get(self.url, raise_for_status=True)
+        self.assertEqual(cm.exception.status, 404)
+        self.assertEqual(cm.exception.message, http.RESPONSES[404][0])
+
+    @aioresponses()
     def test_assert_not_called(self, m: aioresponses):
         m.get(self.url)
         m.assert_not_called()

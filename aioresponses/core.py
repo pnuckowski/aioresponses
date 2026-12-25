@@ -47,6 +47,15 @@ from .compat import (
 _FuncT = TypeVar("_FuncT", bound=Callable[..., Any])
 
 
+def _default_reason(status: int, reason: Optional[str]) -> str:
+    if reason is not None:
+        return reason
+    try:
+        return http.RESPONSES[status][0]
+    except (IndexError, KeyError):
+        return ''
+
+
 class CallbackResult:
 
     def __init__(self, method: str = hdrs.METH_GET,
@@ -64,7 +73,7 @@ class CallbackResult:
         self.payload = payload
         self.headers = headers
         self.response_class = response_class
-        self.reason = reason
+        self.reason = _default_reason(self.status, reason)
 
 
 class RequestMatch(object):
@@ -106,12 +115,7 @@ class RequestMatch(object):
         self.content_type = content_type
         self.response_class = response_class
         self.repeat = repeat
-        self.reason = reason
-        if self.reason is None:
-            try:
-                self.reason = http.RESPONSES[self.status][0]
-            except (IndexError, KeyError):
-                self.reason = ''
+        self.reason = _default_reason(self.status, reason)
         self.callback = callback
 
     def match_str(self, url: URL) -> bool:
@@ -204,7 +208,7 @@ class RequestMatch(object):
         resp._raw_headers = raw_headers
 
         resp.status = status
-        resp.reason = reason
+        resp.reason = _default_reason(status, reason)
         resp.content = stream_reader_factory(loop)
         resp.content.feed_data(body)
         resp.content.feed_eof()
