@@ -451,6 +451,18 @@ class aioresponses(object):
                 '%s call not found' % expected_string
             )
 
+    def assert_any_call_with(self, url: 'Union[URL, str]',
+                             method: str = hdrs.METH_GET,
+                             *args: Any,
+                             **kwargs: Any) -> None:
+        """Assert that at least one request matched the URL, method and arguments."""
+        method = method.upper()
+        url = normalize_url(merge_params(url, kwargs.get('params')))
+        expected = self._build_request_call(method, *args, **kwargs)
+        if expected not in self.requests.get((method, url), ()):
+            signature = self._format_call_signature(url, *args, method=method, **kwargs)
+            raise AssertionError(f'{signature} call not found')
+
     def assert_called_once_with(self, *args: Any, **kwargs: Any):
         """assert that the mock was called once with the specified arguments.
         Raises an AssertionError if the args and keyword args passed in are

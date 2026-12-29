@@ -55,6 +55,24 @@ Supported HTTP methods: **GET**, **POST**, **PUT**, **PATCH**, **DELETE** and **
         mocked.assert_called_once_with('http://example.com')
 
 
+Use ``assert_any_call_with`` to check the arguments of an earlier request when
+several calls share the same method and URL. ``assert_called_with`` checks the
+last such call, while ``assert_any_call`` checks only the method and URL.
+
+.. code:: python
+
+    async def test_events():
+        url = 'http://example.com/events'
+        with aioresponses() as mocked:
+            mocked.post(url, repeat=True)
+            async with aiohttp.ClientSession() as session:
+                await session.post(url, json={'id': 1})
+                await session.post(url, json={'id': 2})
+
+            mocked.assert_any_call_with(url, method='POST', json={'id': 1})
+            mocked.assert_called_with(url, method='POST', json={'id': 2})
+
+
 for convenience use *payload* argument to mock out json response. Example below.
 
 **as a context manager**
