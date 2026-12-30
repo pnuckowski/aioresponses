@@ -709,6 +709,30 @@ class AIOResponsesTestCase(AsyncTestCase):
         m.assert_any_call(http_bin_url)
 
     @aioresponses()
+    async def test_assert_any_call_with(self, m: aioresponses):
+        m.post(self.url, repeat=True)
+        await self.session.post(self.url, json={"id": 1})
+        await self.session.post(self.url, json={"id": 2})
+
+        m.assert_any_call_with(self.url, method="post", json={"id": 1})
+        m.assert_any_call_with(self.url, method="POST", json={"id": 2})
+        with self.assertRaises(AssertionError):
+            m.assert_any_call_with(self.url, method="POST", json={"id": 3})
+        with self.assertRaises(AssertionError):
+            m.assert_called_with(self.url, method="POST", json={"id": 1})
+        m.assert_any_call(self.url, method="POST")
+
+    @aioresponses()
+    async def test_assert_any_call_with_params(self, m: aioresponses):
+        m.get(URL(self.url).update_query(page=1))
+        await self.session.get(self.url, params={"page": 1}, allow_redirects=False)
+        m.assert_any_call_with(self.url, params={"page": 1}, allow_redirects=False)
+        with self.assertRaises(AssertionError):
+            m.assert_any_call_with(self.url, params={"page": 1})
+        with self.assertRaises(AssertionError):
+            m.assert_any_call_with(self.url, params={"page": 2}, allow_redirects=False)
+
+    @aioresponses()
     async def test_assert_any_call_not_called(self, m: aioresponses):
         http_bin_url = "http://httpbin.org"
         m.get(self.url)
