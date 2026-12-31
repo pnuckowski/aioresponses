@@ -479,13 +479,12 @@ class aioresponses(object):
         while True:
             for key, matcher in self._matches.items():
                 if matcher.match(method, url):
-                    response_or_exc = await matcher.build_response(
-                        url, allow_redirects=allow_redirects, **kwargs
-                    )
                     break
             else:
                 return None
 
+            # Reserve this match before an async callback can yield to another
+            # request for the same URL.
             if isinstance(matcher.repeat, bool):
                 if not matcher.repeat:
                     del self._matches[key]
@@ -494,6 +493,9 @@ class aioresponses(object):
                     del self._matches[key]
                 matcher.repeat -= 1
 
+            response_or_exc = await matcher.build_response(
+                url, allow_redirects=allow_redirects, **kwargs
+            )
             if self.is_exception(response_or_exc):
                 raise response_or_exc
             # If response_or_exc was an exception, it would have been raised.

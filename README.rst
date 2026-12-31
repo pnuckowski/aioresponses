@@ -132,6 +132,10 @@ E.g. for cases where you want to test retrying mechanisms.
 - Use ``repeat=n`` to repeat a response n times.
 - Use ``repeat=True`` to repeat a response indefinitely.
 
+Each request consumes a repetition when it matches, before its callback runs.
+If an async callback is still pending, another request to the same URL can
+already match the next response.
+
 .. code:: python
 
     import asyncio

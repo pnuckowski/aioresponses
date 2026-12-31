@@ -734,6 +734,24 @@ class AIOResponsesTestCase(AsyncTestCase):
         self.assertEqual(request.args, ())
         self.assertEqual(request.kwargs, kwargs)
 
+    async def test_concurrent_requests_consume_matches_in_order(self):
+        async def callback(url, **kwargs):
+            # Let the other requests match while this response is pending.
+            await asyncio.sleep(0)
+            return CallbackResult(body='callback')
+
+        for repeat, count in ((False, 1), (2, 2)):
+            with self.subTest(repeat=repeat), aioresponses() as mocked:
+                mocked.get(self.url, callback=callback, repeat=repeat)
+                mocked.get(self.url, body='next')
+                responses = await asyncio.gather(*(
+                    self.session.get(self.url) for _ in range(count + 1)
+                ))
+                self.assertEqual(
+                    [await response.text() for response in responses],
+                    ['callback'] * count + ['next']
+                )
+
     async def test_possible_race_condition(self):
         async def random_sleep_cb(url, **kwargs):
             await asyncio.sleep(uniform(0.1, 1))
